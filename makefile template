@@ -1,0 +1,126 @@
+# ============================================================================
+# makefile рассчитан на кросс-компиляцию в среде windows, был использован тулчейн
+# arm-gnu-toolchain-12.2.rel1-mingw-w64-i686-aarch64-none-linux-gnu 
+# ============================================================================
+
+# ============================================================================
+# БАЗОВЫЕ НАСТРОЙКИ
+# ============================================================================
+
+TARGET = simple-gui-test
+PREFIX = aarch64-none-linux-gnu
+
+CC = $(PREFIX)-gcc
+CXX = $(PREFIX)-g++
+CSIZE = $(PREFIX)-size
+
+SYSROOT ?= path_to_you_sysroot
+PROJECT_BASE ?= .
+
+OBJDIR = obj
+
+# ============================================================================
+# РЕКУРСИВНЫЙ ПОИСК ФАЙЛОВ
+# taken from
+# https://stackoverflow.com/questions/2483182/recursive-wildcards-in-gnu-make/18258352#18258352
+# ============================================================================
+
+rwildcard = $(foreach d,$(wildcard $(1:=/*)),$(call rwildcard,$(d),$(2)) $(filter $(subst *,%,$(2)),$(d)))
+
+# ============================================================================
+# ПУТИ К ИСХОДНИКАМ
+# ============================================================================
+
+SRCDIRS = 	src \
+			lib/Simple-GUI
+
+CSRC = $(call rwildcard,$(SRCDIRS),*.c)
+CPPSRC = $(call rwildcard,$(SRCDIRS),*.cpp)
+HDRS = $(call rwildcard,$(SRCDIRS),*.h)
+
+# ============================================================================
+# ОБЪЕКТНЫЕ ФАЙЛЫ
+# ============================================================================
+
+OBJSC = $(patsubst %.c,$(OBJDIR)/%.o,$(CSRC))
+OBJSCPP = $(patsubst %.cpp,$(OBJDIR)/%.o,$(CPPSRC))
+
+OBJS = $(OBJSC) $(OBJSCPP) $(OBJSA)
+DEPS = $(OBJS:.o=.d)
+
+# ============================================================================
+# ФЛАГИ
+# ============================================================================
+
+CPU_FLAGS = -mcpu=generic+simd -mcmodel=small
+OPT_FLAGS = -O3
+COMMON_FLAGS = -fmessage-length=0 -fsigned-char -ffunction-sections -fdata-sections
+DEBUG_FLAGS = -g
+
+DEFINES = -DLINUX_SUBSYSTEM=1 -DWITHSDL2VIDEO=1 -DGUI_USE_CACHE=1 -DWITHTOUCHGUI=1 \
+          -D_GNU_SOURCE=1 -D_GNU_SOURCE_=1 -D__GNUC_PYTHON__=1
+
+INCLUDES = -I"$(SYSROOT)/usr/include" \
+           -I"$(SYSROOT)/usr/include/aarch64-linux-gnu" \
+           -I"src" -I"src/simple-gui" -I"lib/Simple-GUI"
+
+STD = -std=gnu99
+
+CFLAGS = $(CPU_FLAGS) $(OPT_FLAGS) $(COMMON_FLAGS) $(DEBUG_FLAGS) $(DEFINES) $(INCLUDES) $(STD)
+
+LIB_PATHS = -L"$(SYSROOT)" -L"$(SYSROOT)/usr" -L"$(SYSROOT)/usr/lib" -L"$(SYSROOT)/usr/lib/aarch64-linux-gnu"
+
+LINKER_FLAGS = -Xlinker --gc-sections -Wl,-Map,"Release/$(TARGET).map" -Xlinker --cref \
+               -Wl,--copy-dt-needed-entries --sysroot $(SYSROOT)
+
+LIBS = -lm -lSDL2 -lSDL2_image -lGLESv2
+
+LDFLAGS = $(CPU_FLAGS) $(OPT_FLAGS) $(COMMON_FLAGS) $(DEBUG_FLAGS) $(LIB_PATHS) $(LINKER_FLAGS) $(LIBS)
+LDFLAGS += -static-libstdc++ -static-libgcc
+
+# ============================================================================
+# ЦЕЛИ
+# ============================================================================
+
+TARGET_RELEASE = Release/$(TARGET).elf
+
+.PHONY: all clean distclean info help
+
+all: $(TARGET_RELEASE)
+
+$(dir $(TARGET_RELEASE)):
+	mkdir -p $(dir $(TARGET_RELEASE))
+
+$(TARGET_RELEASE): $(OBJS) | $(dir $(TARGET_RELEASE))
+	$(CXX) $(LDFLAGS) -o $@ $(OBJS)
+	$(CSIZE) --format=berkeley $(TARGET_RELEASE)
+
+$(OBJDIR)/%.o: %.c
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -MMD -MP -MF $(OBJDIR)/$*.d -MT $@ -c -o $@ $<
+
+$(OBJDIR)/%.o: %.cpp
+	mkdir -p $(@D)
+	$(CXX) $(CFLAGS) -MMD -MP -MF $(OBJDIR)/$*.d -MT $@ -c -o $@ $<
+
+clean:
+	-rm -f $(OBJS) $(DEPS)
+	-rm -f Release/$(TARGET).map
+	@echo "Clean done"
+
+distclean: clean
+	-rm -rf $(OBJDIR) Release
+	@echo "Distclean done"
+
+info:
+	@echo "CC: $(CC)"
+	@echo "Found C files: $(words $(CSRC))"
+	@echo "Found CPP files: $(words $(CPPSRC))"
+	@echo "Total objects: $(words $(OBJS))"
+	@echo "First few sources:"
+	@for f in $(CSRC); do echo "  $$f"; done
+
+help:
+	@echo "Targets: all, clean, distclean, info, help"
+
+-include $(DEPS)
